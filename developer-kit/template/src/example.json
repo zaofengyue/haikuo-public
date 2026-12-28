@@ -1,8 +1,0 @@
-{
-  "title": "示例规则",
-  "author": "你的昵称",
-  "version": 1,
-  "url": "hiker://empty",
-  "col_type": "text_1",
-  "find_rule": "js:setResult([{title:'示例条目',desc:'把这里替换成你的规则',col_type:'text_1',url:'hiker://empty'}]);"
-}

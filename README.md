@@ -19,7 +19,7 @@
 
 从 v17 起，跨来源同名规则不再报错拦截，首页仅显示一张卡片（已装来源优先，其次主仓库），可在详情页查看并切换「其他来源」。
 
-开发者可以按[订阅格式说明](SUBSCRIPTIONS.md)或使用 [developer-kit/](developer-kit/接入说明.md) 里的 `build.py` 独立托管规则。导入第三方规则前请核对来源，规则脚本可能在海阔中运行。
+开发者可以使用[模板仓库](https://github.com/zaofengyue/haikuo-sub-template)（[一键创建](https://github.com/zaofengyue/haikuo-sub-template/generate)）或参考[订阅格式说明](SUBSCRIPTIONS.md)与 [developer-kit/](developer-kit/接入说明.md) 里的 `build.py` 独立托管规则。导入第三方规则前请核对来源，规则脚本可能在海阔中运行。
 
 ## 部署
 
