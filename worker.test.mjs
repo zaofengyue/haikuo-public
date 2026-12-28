@@ -21,6 +21,21 @@ function run(path, method = 'GET') {
         Authorization: 'Bearer ignore-me', Cookie: 'test=value'
     }}), {ASSETS});
 }
+function verifyPublicFile(bytes, path) {
+    const value = JSON.parse(bytes);
+    const text = JSON.stringify(value).toLowerCase();
+    assert.ok(!text.includes('haik.zaofengyue.com') && !text.includes('hk_read_token'),
+        path + ' 包含私有域名或读取令牌标识');
+    return value;
+}
+
+test('公开文件检查覆盖规则内容和历史正文', () => {
+    for (const name of ['rules/r-test.json', 'rules/r-test-v1.json']) {
+        for (const s of ['HAIK.zaofengyue.com', 'HK_READ_TOKEN']) {
+            assert.throws(() => verifyPublicFile(JSON.stringify({find_rule: s}), name), /私有域名/);
+        }
+    }
+});
 test('公开只读服务限制路径、方法与查询参数，禁用默认域名预览', async () => {
     const conf = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
     assert.equal(conf.assets.run_worker_first, true);
@@ -38,22 +53,23 @@ test('公开只读服务限制路径、方法与查询参数，禁用默认域�
 test('公开目录和实际发布文件一一对应，不含私有域名或凭据', async () => {
     const res = await run('/index.json');
     assert.equal(res.status, 200);
-    const text = await res.text();
-    assert.ok(!text.includes('haik.zaofengyue.com'));
-    assert.ok(!text.includes('HK_READ_TOKEN'));
-    const index = JSON.parse(text);
+    assert.match(res.headers.get('Cache-Control'), /no-cache/);
+    const index = verifyPublicFile(await res.text(), 'index.json');
     assert.equal(index.schema, 2);
-    assert.ok(index.rules.length);
-    assert.deepEqual(readdirSync('dist').sort(), ['client', 'index.json', 'rules']);
+    assert.ok(Array.isArray(index.rules));
+    // Git 不保留空文件夹。全部下架后本地可能还有空的 rules/，远端检出时则没有。
+    const entries = readdirSync('dist').sort();
+    assert.deepEqual(entries.filter(f => f !== 'rules'), ['client', 'index.json']);
     const expectedRuleFiles = index.rules.flatMap(r => [r.path, ...(r.history || []).map(h => h.path)]).sort();
-    assert.deepEqual(readdirSync('dist/rules').map(f => 'rules/' + f).sort(), expectedRuleFiles);
+    assert.equal(new Set(expectedRuleFiles).size, expectedRuleFiles.length);
+    const actual = entries.includes('rules') ? readdirSync('dist/rules').map(f => 'rules/' + f) : [];
+    assert.deepEqual(actual.sort(), expectedRuleFiles);
     assert.deepEqual(readdirSync('dist/client').sort(), ['haikuo-public.json']);
     assert.equal(index.client.path, 'client/haikuo-public.json');
     const clientData = Buffer.from(await (await run('/' + index.client.path)).arrayBuffer());
     assert.equal(createHash('sha256').update(clientData).digest('hex'), index.client.sha256);
     assert.equal(clientData.length, index.client.size);
-    assert.ok(!clientData.toString('utf8').includes('haik.zaofengyue.com'));
-    const clientPkg = JSON.parse(clientData);
+    const clientPkg = verifyPublicFile(clientData, index.client.path);
     assert.equal(clientPkg.title, '海阔仓库公开版');
     assert.equal(clientPkg.author, 'R');
     assert.equal(clientPkg.version, index.client.version);
@@ -66,18 +82,24 @@ test('公开目录和实际发布文件一一对应，不含私有域名或凭�
         const data = Buffer.from(await (await run('/' + r.path)).arrayBuffer());
         assert.equal(createHash('sha256').update(data).digest('hex'), r.sha256);
         assert.equal(data.length, r.size);
-        const rule = JSON.parse(data);
+        const rule = verifyPublicFile(data, r.path);
         for (const k of ['author', 'title', 'version']) assert.equal(rule[k], r[k]);
         assert.equal(typeof rule.find_rule, 'string');
         assert.ok(rule.find_rule.trim());
+        let previous = r.version;
         for (const h of r.history || []) {
+            assert.ok(Number.isInteger(h.version) && h.version >= 0 && h.version < previous);
+            previous = h.version;
+            assert.equal(h.path, 'rules/' + r.id.replace('/', '-') + '-v' + h.version + '.json');
             const hData = Buffer.from(await (await run('/' + h.path)).arrayBuffer());
             assert.equal(createHash('sha256').update(hData).digest('hex'), h.sha256);
             assert.equal(hData.length, h.size);
-            const hRule = JSON.parse(hData);
+            const hRule = verifyPublicFile(hData, h.path);
             assert.equal(hRule.title, r.title);
             assert.equal(hRule.author, r.author);
             assert.equal(hRule.version, h.version);
+            assert.equal(typeof hRule.find_rule, 'string');
+            assert.ok(hRule.find_rule.trim());
         }
     }
 });

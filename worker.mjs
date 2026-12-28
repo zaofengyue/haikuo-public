@@ -17,7 +17,8 @@ export default {
         // 只向绑定的静态资源服务传路径，不透传请求头或 Cookie。
         const file = await env.ASSETS.fetch(new Request(url.href));
         if (file.status !== 200) return empty(file.status === 404 ? 404 : 502);
-        const cache = url.pathname === '/index.json' ? 'public, max-age=60' : 'public, max-age=300';
+        // 规则和客户端的 URL 在更新及下架时不变。下次请求须重新验证缓存。
+        const cache = 'public, no-cache';
         return new Response(request.method === 'HEAD' ? null : file.body, {
             headers: {...baseHeaders, 'Cache-Control': cache, 'Content-Type': 'application/json; charset=utf-8'}
         });
