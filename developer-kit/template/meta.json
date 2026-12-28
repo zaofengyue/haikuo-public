@@ -1,0 +1,12 @@
+{
+  "name": "我的海阔订阅",
+  "author": "你的昵称",
+  "sourceId": "dev",
+  "rules": {
+    "example": {
+      "category": "工具",
+      "note": "示例规则，发布前请替换或删除",
+      "changelog": ""
+    }
+  }
+}
