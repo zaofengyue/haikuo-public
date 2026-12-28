@@ -1,0 +1,21 @@
+# 海阔仓库公开版
+
+海阔视界只读公开规则仓库，由维护者统一审核发布，免令牌访问，不支持匿名上传或修改。
+
+- **客户端**：导入 `dist/client/haikuo-public.json`（或使用作者分享的 `.hk小程序.zip` / 口令）。
+- **服务地址**：`https://hkpub.zaofengyue.com`
+- **更新方式**：打开首页自动同步目录，发现新版客户端时按提示校验并确认覆盖导入。
+- **规则来源**：仅发布维护者标记为公开的规则。各规则的原作者均在 `author` 字段保留致谢。
+
+## 部署
+
+在仓库 Secrets 中配置：
+- `CLOUDFLARE_ACCOUNT_ID`
+- `CLOUDFLARE_API_TOKEN`（限定账号与 `zaofengyue.com`）
+
+推送到 `main` 自动运行测试并部署到 Cloudflare Worker `haikuo-public`（纯 Markdown 改动不触发）。
+
+## 致谢
+
+- 思路参考「道长仓库Pro」及海阔视界社区规则规范。
+- 感谢各收录规则的原作者与开源社区维护者。

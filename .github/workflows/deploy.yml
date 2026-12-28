@@ -1,0 +1,55 @@
+name: Deploy Haikuo Public Worker
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: haikuo-public-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.repository == 'zaofengyue/haikuo-public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Test public routes and verify all rule files
+        run: npm run check
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+      - name: Deploy public read-only Worker
+        run: node scripts/deploy.mjs
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+      - name: Verify public endpoint is ready
+        shell: bash
+        run: |
+          for attempt in {1..12}; do
+            status=$(curl -sS -o /dev/null --max-time 8 -w '%{http_code}' https://hkpub.zaofengyue.com/index.json || true)
+            case "$status" in
+              200) echo "Verified public read-only endpoint (HTTP 200)." >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Custom domain not ready (HTTP $status). Check DNS and TLS, then retry."
+          exit 1
