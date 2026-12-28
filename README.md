@@ -25,7 +25,7 @@
 - `CLOUDFLARE_ACCOUNT_ID`
 - `CLOUDFLARE_API_TOKEN`（限定账号与 `zaofengyue.com`）
 
-推送到 `main` 自动运行测试并部署到 Cloudflare Worker `haikuo-public`（纯 Markdown 改动不触发）。
+推送到 `main` 自动运行测试并部署到 Cloudflare Worker `haikuo-public`（纯 Markdown 改动不触发）。静态文件通过 Cloudflare Workers Static Assets 直出（`run_worker_first: false` + `dist/_headers`），不占用每日 Worker 请求配额。
 
 ## 致谢
 

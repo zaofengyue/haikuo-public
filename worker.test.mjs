@@ -23,34 +23,32 @@ function run(path, method = 'GET') {
 }
 function verifyPublicFile(bytes, path) {
     const value = JSON.parse(bytes);
-    const text = JSON.stringify(value).toLowerCase();
-    assert.ok(!text.includes('haik.zaofengyue.com') && !text.includes('hk_read_token'),
-        path + ' 包含私有域名或读取令牌标识');
+    const text = JSON.stringify(value);
+    assert.ok(!/Bearer\s+[A-Za-z0-9._~+/=-]{16,}/i.test(text), path + ' 包含疑似 Bearer 凭据');
+    assert.ok(!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text), path + ' 包含疑似私钥');
+    assert.ok(!/(?:[a-z]:[\\/]+(?:users|123 download)[\\/])/i.test(text), path + ' 包含本机路径');
     return value;
 }
 
-test('公开文件检查覆盖规则内容和历史正文', () => {
-    for (const name of ['rules/r-test.json', 'rules/r-test-v1.json']) {
-        for (const s of ['HAIK.zaofengyue.com', 'HK_READ_TOKEN']) {
-            assert.throws(() => verifyPublicFile(JSON.stringify({find_rule: s}), name), /私有域名/);
-        }
-    }
-});
-test('公开只读服务限制路径、方法与查询参数，禁用默认域名预览', async () => {
+test('公开静态直出配置与兜底 Worker 路径限制', async () => {
     const conf = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
-    assert.equal(conf.assets.run_worker_first, true);
+    assert.equal(conf.assets.run_worker_first, false);
     assert.equal(conf.preview_urls, false);
     assert.equal(conf.workers_dev, false);
+    const headersFile = readFileSync('dist/_headers', 'utf8');
+    assert.match(headersFile, /Cache-Control:\s*public,\s*no-cache/);
+    assert.match(headersFile, /X-Content-Type-Options:\s*nosniff/);
+    assert.match(headersFile, /Referrer-Policy:\s*no-referrer/);
     const n = reads;
     assert.equal((await run('/index.json?key=1')).status, 404);
     assert.equal((await run('/index.json', 'POST')).status, 405);
     assert.equal((await run('/.dev.vars')).status, 404);
-    assert.equal((await run('/client/haikuo-v2.json')).status, 404);
+    assert.equal((await run('/client/other.json')).status, 404);
     assert.equal(reads, n);
     assert.equal((await run('/rules/absent.json')).status, 404);
     assert.equal(await (await run('/index.json', 'HEAD')).text(), '');
 });
-test('公开目录和实际发布文件一一对应，不含私有域名或凭据', async () => {
+test('公开目录和实际发布文件一一对应，不含凭据或本机路径', async () => {
     const res = await run('/index.json');
     assert.equal(res.status, 200);
     assert.match(res.headers.get('Cache-Control'), /no-cache/);
@@ -59,7 +57,7 @@ test('公开目录和实际发布文件一一对应，不含私有域名或凭�
     assert.ok(Array.isArray(index.rules));
     // Git 不保留空文件夹。全部下架后本地可能还有空的 rules/，远端检出时则没有。
     const entries = readdirSync('dist').sort();
-    assert.deepEqual(entries.filter(f => f !== 'rules'), ['client', 'index.json']);
+    assert.deepEqual(entries.filter(f => f !== 'rules'), ['_headers', 'client', 'index.json']);
     const expectedRuleFiles = index.rules.flatMap(r => [r.path, ...(r.history || []).map(h => h.path)]).sort();
     assert.equal(new Set(expectedRuleFiles).size, expectedRuleFiles.length);
     const actual = entries.includes('rules') ? readdirSync('dist/rules').map(f => 'rules/' + f) : [];

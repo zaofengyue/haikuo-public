@@ -9,7 +9,7 @@ if (missing.length) {
 const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
 if (config.name !== 'haikuo-public' || config.routes?.length !== 1 ||
     config.routes[0].pattern !== 'hkpub.zaofengyue.com' || config.routes[0].custom_domain !== true ||
-    config.assets.run_worker_first !== true || config.workers_dev !== false || config.preview_urls !== false) {
+    config.assets.run_worker_first !== false || config.workers_dev !== false || config.preview_urls !== false) {
     throw new Error('Unexpected deployment target or unsafe asset routing');
 }
 const args = ['node_modules/wrangler/bin/wrangler.js', 'deploy'];
