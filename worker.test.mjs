@@ -24,7 +24,7 @@ function run(path, method = 'GET') {
 }
 function loadPublicExemptions() {
     if (!existsSync('public-release.json')) return [];
-    const manifest = JSON.parse(readFileSync('public-release.json', 'utf8'));
+    const manifest = verifyPublicFile(readFileSync('public-release.json'), 'public-release.json');
     return normalizeExemptions(manifest.exemptions || []);
 }
 function verifyPublicFile(bytes, path, exemptions = []) {

@@ -396,3 +396,60 @@ test('回滚需要新正文的独立授权，历史授权仅保留给归档', t 
     assert.throws(() => run([]), /固定凭据/);
     assert.equal(run([grant(3)]).changed, false);
 });
+
+test('直接推送与后台发布都只允许 hk_lib 声明一次固定投稿地址', () => {
+    const path = 'client/haikuo-public.json';
+    const raw = readFileSync(new URL('../dist/' + path, import.meta.url), 'utf8');
+    const url = 'https://submit.zaofengyue.com/submit';
+    const client = JSON.parse(raw);
+    const pages = JSON.parse(client.pages);
+    const lib = pages.find(p => p.path === 'hk_lib');
+    assert.ok(lib.rule.includes('bundledSubmitUrl = "' + url + '"'));
+    const pack = list => JSON.stringify({...client, pages: JSON.stringify(list)});
+    const invalid = [
+        ...['-help', '/help', '?page=1', '#faq'].map(suffix => raw.replace(url, url + suffix)),
+        raw.replace(url, 'https://submit.zaofengyue.com/admin'),
+        raw.replace('bundledSubmitUrl =', 'otherLink ='),
+        pack(pages.map(p => p === lib ? {...p, path: 'hk_other'} : p)),
+        pack([...pages, {...lib, rule: ''}]),
+        JSON.stringify({...client, note: url}),
+        JSON.stringify({...client, note: url}).replace('"note":"https://submit.', '"note":"https://submit\\u002e'),
+        JSON.stringify({url})
+    ];
+    for (const hosts of [[], ['haik.zaofengyue.com', 'submit.zaofengyue.com']]) {
+        assert.doesNotThrow(() => assertPublicHygiene(raw, path, hosts));
+        for (const data of invalid) {
+            assert.throws(() => assertPublicHygiene(data, path, hosts), /禁用私有标识/);
+        }
+    }
+    assert.throws(() => assertPublicHygiene(raw, path, [url]), /禁用私有标识/);
+});
+
+test('后台任务发布后投稿入口仍有效，受限域名写入元数据时保持原快照', t => {
+    const root = makeTempRepo();
+    t.after(() => rmSync(root, {recursive: true, force: true}));
+    const dist = join(root, 'dist');
+    const options = {extraForbidden: ['haik.zaofengyue.com', 'submit.zaofengyue.com']};
+    const url = 'https://submit.zaofengyue.com/submit';
+    publishSample(dist, 1, {}, options);
+    const {index} = assertBuiltInMatchesIndex(dist);
+    const client = join(dist, index.client.path);
+    const before = readFileSync(client);
+    const release = releaseBytes(root);
+    assert.ok(before.includes(url));
+    assert.throws(() => publishSample(dist, 2, {note: url}, options), /禁用私有标识/);
+    assert.deepEqual(readFileSync(client), before);
+    assert.deepEqual(releaseBytes(root), release);
+    assert.deepEqual(assertBuiltInMatchesIndex(dist).index, index);
+});
+
+test('默认拦截私有和投稿域名，扩展列表不能覆盖基础限制', () => {
+    for (const path of ['client/haikuo-public.json', 'rules/r-demo.json', 'rules/r-demo-v1.json',
+        'dist/index.json', 'public-release.json']) {
+        for (const url of ['https://HAIK.zaofengyue.com', 'https://submit.zaofengyue.com/submit']) {
+            const data = Buffer.from(JSON.stringify({url}));
+            assert.throws(() => assertPublicHygiene(data, path), /禁用私有标识/);
+            assert.throws(() => assertPublicHygiene(data, path, ['other.invalid']), /禁用私有标识/);
+        }
+    }
+});

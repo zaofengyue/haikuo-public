@@ -9,13 +9,19 @@ const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const SHA_RE = /^[a-f0-9]{64}$/;
 const SAFE_PATH_RE = /^[a-zA-Z0-9_.\[\]]{1,120}$/;
 const RESERVED_TITLES = new Set(['海阔仓库', '海阔仓库公开版']);
+const PUBLIC_SUBMIT_URL = 'https://submit.zaofengyue.com/submit';
+const SUBMIT_HOST = new URL(PUBLIC_SUBMIT_URL).hostname;
 const PRIVATE_TOKEN_NAME_RE = /\b(?:hk_read|internal_sync|public_sync|review_bot|github_dispatch|github_public_dispatch|private_read|admin)_token\b/i;
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 const readJSON = file => JSON.parse(readFileSync(file, 'utf8'));
 
 function forbiddenTerms(extra = []) {
-    const terms = new Set(extra.map(s => s.trim().toLowerCase()).filter(Boolean));
+    // 直接推送和后台任务都执行基础检查，任务和环境配置只能追加。
+    const terms = new Set(['haik.zaofengyue.com', SUBMIT_HOST]);
+    for (const term of extra) {
+        if (term.trim()) terms.add(term.trim().toLowerCase());
+    }
     const apiBase = process.env.SUBMIT_API_URL || '';
     if (apiBase) {
         try { terms.add(new URL(apiBase).host.toLowerCase()); } catch {}
@@ -26,6 +32,22 @@ function forbiddenTerms(extra = []) {
         if (cleaned) terms.add(cleaned);
     }
     return [...terms];
+}
+
+// 只认构建器写在 hk_lib 声明头中的单个常量，不执行客户端脚本。
+function hasPublicSubmitLink(text) {
+    let client, pages;
+    try {
+        client = JSON.parse(text);
+        pages = JSON.parse(client.pages);
+    } catch { return false; }
+    if (!Array.isArray(pages) || !Number.isSafeInteger(client.version)) return false;
+    const libs = pages.filter(p => p?.path === 'hk_lib');
+    if (libs.length !== 1 || typeof libs[0].rule !== 'string') return false;
+    const header = `var hkIndex, bundledClientVersion = ${client.version}, bundledTitle = "海阔仓库公开版", ` +
+        'bundledHost = "https://hkpub.zaofengyue.com", bundledPublic = true, ' +
+        `bundledClientPath = "client/haikuo-public.json", bundledSubmitUrl = "${PUBLIC_SUBMIT_URL}", builtIn = {`;
+    return libs[0].rule.startsWith(header);
 }
 
 // 只匹配完整字段名，兼容 api_key、apiKey 和 X-API-Key 等写法。
@@ -132,9 +154,16 @@ export function assertPublicHygiene(buf, pathLabel, extraForbidden = [], exempti
     if (/\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{22,})/i.test(text) || hasFixedCredential(text, matched)) {
         throw new Error(pathLabel + ' 包含疑似固定凭据');
     }
-    const lower = text.toLowerCase();
+    // pages 也是 JSON 字符串，检查域名时同时处理多层序列化的 Unicode 转义。
+    const raw = text.toLowerCase();
+    const lower = raw.replace(/\\+u([0-9a-f]{4})/g, (_, hex) =>
+        String.fromCharCode(parseInt(hex, 16))).toLowerCase();
     for (const term of forbiddenTerms(extraForbidden)) {
-        if (lower.includes(term)) throw new Error(pathLabel + ' 包含禁用私有标识');
+        const at = lower.indexOf(term);
+        if (at < 0 && !raw.includes(term)) continue;
+        if (term === SUBMIT_HOST && pathLabel === 'client/haikuo-public.json' &&
+            at === lower.lastIndexOf(term) && text.includes(PUBLIC_SUBMIT_URL) && hasPublicSubmitLink(text)) continue;
+        throw new Error(pathLabel + ' 包含禁用私有标识');
     }
 }
 
