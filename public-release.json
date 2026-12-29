@@ -1,11 +1,23 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-29T07:41:37Z",
-  "indexVersion": 21,
-  "lastJobId": "6ccdc4d9-8909-476e-b555-9f1ca01bdd93",
-  "requestHash": "075f916d02f97f80153320039a9d5f7430317bd9f58778f4653d0e6e36f98f68",
-  "retired": [],
-  "sourceCommit": "personal-index:v33->public-index:v20",
+  "updatedAt": "2026-12-29T07:44:57Z",
+  "indexVersion": 22,
+  "lastJobId": "9d16e7d3-40a4-4421-897a-a7b707d0cca6",
+  "requestHash": "2ab11fea0f1fe6016fc7b49cb591352c9ae680b031f06d6967330690b9da1568",
+  "retired": [
+    {
+      "rule_id": "hanjutv",
+      "version": 1,
+      "sha256": "ad4a69540d796e9d7153697f81701b3894ce2825fdb3efdca3b046622d848240",
+      "title": "韩剧TV",
+      "author": "。",
+      "jobId": "9d16e7d3-40a4-4421-897a-a7b707d0cca6",
+      "removed": [
+        "rules/r-hanjutv.json"
+      ]
+    }
+  ],
+  "sourceCommit": "personal-index:v33->public-index:v21",
   "rules": [
     {
       "id": "r/baozimh",
@@ -63,23 +75,6 @@
       "sha256": "0940e0fd8dfd36dbaf10488c6b55e20c7f79b22f446277db820bdd591e7cb6fe",
       "changelog": "修复搜索跳转规则名被 URL 编码导致找不到搜索引擎的问题",
       "rule_id": "girigiri"
-    },
-    {
-      "rule_id": "hanjutv",
-      "id": "r/hanjutv",
-      "sourceId": "r",
-      "sourceName": "官方仓库",
-      "title": "韩剧TV",
-      "author": "。",
-      "category": "影视",
-      "note": "测试",
-      "version": 1,
-      "path": "rules/r-hanjutv.json",
-      "size": 10902,
-      "sha256": "ad4a69540d796e9d7153697f81701b3894ce2825fdb3efdca3b046622d848240",
-      "sourceCommit": "personal-index:v33->public-index:v20",
-      "jobId": "6ccdc4d9-8909-476e-b555-9f1ca01bdd93",
-      "publishedAt": "2026-12-29T07:41:37Z"
     },
     {
       "id": "r/mikan",
