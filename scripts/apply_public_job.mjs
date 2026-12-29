@@ -7,6 +7,7 @@ const MAX_HISTORY = 3;
 const SLUG_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const SHA_RE = /^[a-f0-9]{64}$/;
+const SAFE_PATH_RE = /^[a-zA-Z0-9_.\[\]]{1,120}$/;
 const RESERVED_TITLES = new Set(['海阔仓库', '海阔仓库公开版']);
 const PRIVATE_TOKEN_NAME_RE = /\b(?:hk_read|internal_sync|public_sync|review_bot|github_dispatch|github_public_dispatch|private_read|admin)_token\b/i;
 
@@ -42,37 +43,74 @@ function sensitiveField(key, value) {
 
 const FIXED_CREDENTIAL_RE = /(?:["']?\b(?:access[_-]?token|refresh[_-]?token|authorization|cookie|password|(?:x[_-]?)?api[_-]?key|api[_-]?secret|client[_-]?secret)\b["']?)\s*[:=]\s*["'](?!\s*Bearer\s*["'])[a-z0-9+_@/!$.-][^"'\n]{7,}["']/ig;
 
-function hasFixedCredential(text) {
-    function scanString(str) {
+function shortPath(path) {
+    return path.replace(/^\$\.?/, '').replace(/\(json\)/g, '') || 'root';
+}
+
+function exemptionId(e) {
+    return `${e.rule_id}|${e.version}|${e.rule_sha256}|${e.path}|${e.match_sha256}`;
+}
+
+export function normalizeExemptions(list = []) {
+    if (!Array.isArray(list)) throw new Error('公开豁免清单格式无效');
+    const seen = new Map();
+    for (const raw of list) {
+        if (!raw || !SLUG_RE.test(raw.rule_id || '') || !Number.isSafeInteger(raw.version) || raw.version < 0 ||
+            !SHA_RE.test(raw.rule_sha256 || '') || !SHA_RE.test(raw.match_sha256 || '') ||
+            typeof raw.path !== 'string' || !SAFE_PATH_RE.test(raw.path)) {
+            throw new Error('公开豁免条目格式无效');
+        }
+        const clean = {
+            rule_id: raw.rule_id,
+            version: raw.version,
+            rule_sha256: raw.rule_sha256,
+            path: raw.path,
+            match_sha256: raw.match_sha256
+        };
+        seen.set(exemptionId(clean), clean);
+    }
+    return [...seen.values()].sort((a, b) => exemptionId(a).localeCompare(exemptionId(b)));
+}
+
+function hasFixedCredential(text, matchedExemptions = []) {
+    function scanString(str, loc, parsedVersion) {
         FIXED_CREDENTIAL_RE.lastIndex = 0;
         let m;
         while ((m = FIXED_CREDENTIAL_RE.exec(str)) !== null) {
             const after = str.slice(m.index + m[0].length);
-            if (!/^\s*\+/.test(after)) return true;
+            if (/^\s*\+/.test(after)) continue;
+            if (matchedExemptions.length && /^["']?client_secret\b/i.test(m[0])) {
+                const mHash = sha256(Buffer.from(m[0], 'utf8'));
+                if (matchedExemptions.some(e => e.version === parsedVersion && e.path === loc && e.match_sha256 === mHash)) {
+                    continue;
+                }
+            }
+            return true;
         }
         return false;
     }
-    function walk(val) {
+    function walk(val, path, parsedVersion) {
         if (typeof val === 'string') {
             if (/^\s*[\[{]/.test(val)) {
                 let nested;
                 try { nested = JSON.parse(val); } catch {}
-                if (nested !== undefined) return walk(nested);
+                if (nested !== undefined) return walk(nested, path + '(json)', parsedVersion);
             }
-            return scanString(val);
+            return scanString(val, shortPath(path), parsedVersion);
         }
-        if (Array.isArray(val)) return val.some(walk);
+        if (Array.isArray(val)) return val.some((item, i) => walk(item, `${path}[${i}]`, parsedVersion));
         if (val && typeof val === 'object') {
-            return Object.entries(val).some(([key, value]) => sensitiveField(key, value) || walk(value));
+            return Object.entries(val).some(([key, value]) =>
+                sensitiveField(key, value) || walk(value, path === '$' ? key : `${path}.${key}`, parsedVersion));
         }
         return false;
     }
     let parsed;
-    try { parsed = JSON.parse(text); } catch { return scanString(text); }
-    return walk(parsed);
+    try { parsed = JSON.parse(text); } catch { return scanString(text, 'root', null); }
+    return walk(parsed, '$', parsed?.version);
 }
 
-export function assertPublicHygiene(buf, pathLabel, extraForbidden = []) {
+export function assertPublicHygiene(buf, pathLabel, extraForbidden = [], exemptions = []) {
     const text = buf.toString('utf8');
     if (/Bearer\s+[A-Za-z0-9._~+/=-]{16,}/i.test(text)) {
         throw new Error(pathLabel + ' 包含疑似 Bearer 凭据');
@@ -80,13 +118,18 @@ export function assertPublicHygiene(buf, pathLabel, extraForbidden = []) {
     if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) {
         throw new Error(pathLabel + ' 包含疑似私钥');
     }
-    if (/(?:[a-z]:[\\/]+(?:users|123 download)[\\/])/i.test(text)) {
+    if (/(?:[a-z]:[\\/]+(?:users|123 download)[\\/]|\/Users\/[^/]+\/|\/home\/[^/]+\/(?:Desktop|Documents)\/)/i.test(text)) {
         throw new Error(pathLabel + ' 包含本机路径');
     }
     if (PRIVATE_TOKEN_NAME_RE.test(text)) {
         throw new Error(pathLabel + ' 包含私有令牌标识');
     }
-    if (/\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{22,})/i.test(text) || hasFixedCredential(text)) {
+    const digest = sha256(buf);
+    const matched = exemptions.length ? normalizeExemptions(exemptions).filter(e =>
+        e.rule_sha256 === digest &&
+        (pathLabel === `rules/r-${e.rule_id}.json` || pathLabel === `rules/r-${e.rule_id}-v${e.version}.json`)
+    ) : [];
+    if (/\b(?:gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{22,})/i.test(text) || hasFixedCredential(text, matched)) {
         throw new Error(pathLabel + ' 包含疑似固定凭据');
     }
     const lower = text.toLowerCase();
@@ -100,7 +143,7 @@ function validateLabel(val) {
         val.length < 512 && !/[<>\r\n￥]/.test(val);
 }
 
-function validatePublishItem(item, buf, extraForbidden = []) {
+function validatePublishItem(item, buf, extraForbidden = [], exemptions = []) {
     if (!item || item.action !== 'publish' || typeof item.rule_id !== 'string' || !SLUG_RE.test(item.rule_id)) {
         throw new Error('无效的发布条目 rule_id');
     }
@@ -110,7 +153,7 @@ function validatePublishItem(item, buf, extraForbidden = []) {
     if (buf.length !== item.size || sha256(buf) !== item.sha256) {
         throw new Error(`规则 ${item.rule_id} 字节数或 SHA-256 与任务快照不符`);
     }
-    assertPublicHygiene(buf, `rules/r-${item.rule_id}.json`, extraForbidden);
+    assertPublicHygiene(buf, `rules/r-${item.rule_id}.json`, extraForbidden, exemptions);
     const rule = JSON.parse(buf.toString('utf8'));
     if (rule.title !== item.title || rule.author !== item.author || rule.version !== item.version ||
         typeof rule.find_rule !== 'string' || !rule.find_rule.trim() ||
@@ -141,12 +184,14 @@ function rollbackItem(item, prev, dist) {
         rule.title !== prev.title || rule.author !== prev.author) throw new Error('历史正文校验失败');
     const version = prev.version + 1;
     const buf = Buffer.from(JSON.stringify({...rule, version}));
-    return {buf, item: {...item, action: 'publish', version, size: buf.length, sha256: sha256(buf),
+    const digest = sha256(buf);
+    if (item.rollback_sha256 && item.rollback_sha256 !== digest) throw new Error('回滚目标正文摘要不一致');
+    return {buf, item: {...item, action: 'publish', version, size: buf.length, sha256: digest,
         title: prev.title, author: prev.author, category: prev.category, note: prev.note,
         changelog: '恢复公开历史 v' + h.version + ' 的内容'}};
 }
 
-function checkArtifacts(dist, index, indexBuf, clientBuf, releaseBuf, writes, extraForbidden) {
+function checkArtifacts(dist, index, indexBuf, clientBuf, releaseBuf, writes, extraForbidden, exemptions = []) {
     assertPublicHygiene(indexBuf, 'dist/index.json', extraForbidden);
     assertPublicHygiene(clientBuf, index.client.path, extraForbidden);
     if (releaseBuf) assertPublicHygiene(releaseBuf, 'public-release.json', extraForbidden);
@@ -157,12 +202,12 @@ function checkArtifacts(dist, index, indexBuf, clientBuf, releaseBuf, writes, ex
         for (const meta of [r, ...(r.history || [])]) {
             const buf = writes.get(meta.path) ?? readFileSync(join(dist, meta.path));
             if (buf.length !== meta.size || sha256(buf) !== meta.sha256) throw new Error('公开规则校验失败 ' + meta.path);
-            assertPublicHygiene(buf, meta.path, extraForbidden);
+            assertPublicHygiene(buf, meta.path, extraForbidden, exemptions);
         }
     }
 }
 
-export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraForbidden = []} = {}) {
+export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraForbidden = [], exemptions = []} = {}) {
     if (!job || !UUID_RE.test(job.job_id || '') || !Array.isArray(job.items) || !job.items.length) {
         throw new Error('发布任务格式无效');
     }
@@ -176,6 +221,15 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
     }
     if (job.public_index_version > index.version) throw new Error('公开仓库目录落后于任务中的线上版本');
     const manifest = readReleaseManifest(releaseFile);
+    const prevExemptions = normalizeExemptions(manifest.exemptions || []);
+    // 旧清单只证明存量正文和历史归档。任务目标（包括重试）须使用本次领取的授权。
+    const targets = new Set(job.items.filter(i => i?.action === 'publish' || i?.action === 'rollback')
+        .map(i => i.rule_id + '|' + (i.action === 'rollback' ? i.version + 1 : i.version)));
+    const targeted = e => targets.has(e.rule_id + '|' + e.version);
+    const candidateExemptions = normalizeExemptions([
+        ...prevExemptions.filter(e => !targeted(e)),
+        ...normalizeExemptions(exemptions).filter(targeted)
+    ]);
     const releaseMap = new Map(manifest.rules.map(r => [r.rule_id, r]));
     const retired = new Map((manifest.retired || []).map(r => [r.rule_id, r]));
     if (manifest.indexVersion !== null && manifest.indexVersion !== index.version) {
@@ -228,7 +282,8 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
                 verifyRemoved.push(...retired.get(item.rule_id).removed);
             } else {
                 const expected = item.action === 'rollback' ? item.version + 1 : item.version;
-                if (!prev || prev.version !== expected || (item.action === 'publish' && prev.sha256 !== item.sha256)) {
+                if (!prev || prev.version !== expected || (item.action === 'publish' && prev.sha256 !== item.sha256) ||
+                    (item.action === 'rollback' && item.rollback_sha256 && prev.sha256 !== item.rollback_sha256)) {
                     throw new Error('已发布快照已变化');
                 }
                 verifyChecks.push({path, sha256: prev.sha256, size: prev.size});
@@ -277,7 +332,7 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
         }
         retired.delete(item.rule_id);
         buf ??= fileBuffers instanceof Map ? fileBuffers.get(item.rule_id) : fileBuffers?.[item.rule_id];
-        validatePublishItem(item, buf, extraForbidden);
+        validatePublishItem(item, buf, extraForbidden, candidateExemptions);
 
         if (index.rules.some(r => r.sourceId === 'r' && r.title === item.title && r.id !== rid)) {
             throw new Error(`公开版已存在其他 ID 的同名规则：${item.title}`);
@@ -360,6 +415,15 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
         changed = true;
     }
 
+    const liveVersions = new Set();
+    for (const r of index.rules) {
+        const rid = r.id.slice(2);
+        liveVersions.add(`${rid}|${r.version}|${r.sha256}`);
+        for (const h of r.history || []) liveVersions.add(`${rid}|${h.version}|${h.sha256}`);
+    }
+    const activeExemptions = candidateExemptions.filter(e => liveVersions.has(`${e.rule_id}|${e.version}|${e.rule_sha256}`));
+    if (JSON.stringify(activeExemptions) !== JSON.stringify(prevExemptions)) changed = true;
+
     function result(indexBuf) {
         return {changed, indexVersion: index.version, verify: {
             jobId: job.job_id, indexVersion: index.version, indexSha256: sha256(indexBuf), changed,
@@ -368,7 +432,7 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
     }
     if (!changed) {
         const indexBuf = readFileSync(indexPath);
-        checkArtifacts(dist, index, indexBuf, readFileSync(clientPath), readFileSync(releaseFile), writes, extraForbidden);
+        checkArtifacts(dist, index, indexBuf, readFileSync(clientPath), readFileSync(releaseFile), writes, extraForbidden, activeExemptions);
         return result(indexBuf);
     }
 
@@ -398,11 +462,12 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
         lastJobId: job.job_id,
         requestHash,
         retired: [...retired.values()],
+        ...(activeExemptions.length ? {exemptions: activeExemptions} : {}),
         sourceCommit: job.source_commit || null,
         rules: [...releaseMap.values()].sort((a, b) => a.rule_id.localeCompare(b.rule_id))
     };
     const releaseBuf = Buffer.from(JSON.stringify(nextManifest, null, 2) + '\n');
-    checkArtifacts(dist, index, indexBuf, clientBuf, releaseBuf, writes, extraForbidden);
+    checkArtifacts(dist, index, indexBuf, clientBuf, releaseBuf, writes, extraForbidden, activeExemptions);
 
     mkdirSync(join(dist, 'rules'), {recursive: true});
     for (const [rel, buf] of writes) writeFileSync(join(dist, rel), buf);
@@ -472,7 +537,7 @@ async function main() {
     }
 
     if (cmd === 'apply') {
-        const {job, claim_id, forbiddenHosts} = await apiJson('/internal/public/job?job_id=' + encodeURIComponent(jobId));
+        const {job, claim_id, forbiddenHosts, exemptions = []} = await apiJson('/internal/public/job?job_id=' + encodeURIComponent(jobId));
         if (job.job_id !== jobId || !UUID_RE.test(claim_id)) throw new Error('任务 ID 或领取凭据无效');
         writeFileSync(claimFile, JSON.stringify({job_id: jobId, claim_id}), {mode: 0o600});
         if (!Array.isArray(forbiddenHosts) || !forbiddenHosts.length || forbiddenHosts.some(h => !h)) {
@@ -490,7 +555,7 @@ async function main() {
                 fileBuffers.set(item.rule_id, buf);
             }
         }
-        const result = applyPublicJob(resolve('dist'), job, fileBuffers, {extraForbidden: forbiddenHosts});
+        const result = applyPublicJob(resolve('dist'), job, fileBuffers, {extraForbidden: forbiddenHosts, exemptions});
         writeFileSync('.public_job_verify.json', JSON.stringify(result.verify));
         console.log('已应用公开任务', jobId, 'changed=' + result.changed, 'indexVersion=' + result.indexVersion);
         return;

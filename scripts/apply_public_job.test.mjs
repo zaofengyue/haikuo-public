@@ -12,7 +12,15 @@ const sha = buf => createHash('sha256').update(buf).digest('hex');
 function makeTempRepo() {
     const dir = mkdtempSync(join(tmpdir(), 'haikuo-pub-test-'));
     cpSync(new URL('../dist', import.meta.url), join(dir, 'dist'), {recursive: true});
+    // 测试使用与 dist 配套的发布清单，保留已有正文与归档的授权。
+    const release = new URL('../public-release.json', import.meta.url);
+    if (existsSync(release)) cpSync(release, join(dir, 'public-release.json'));
     return dir;
+}
+
+function releaseBytes(root) {
+    const path = join(root, 'public-release.json');
+    return existsSync(path) ? readFileSync(path) : null;
 }
 
 function makeRule(title, author, version, extra = {}) {
@@ -239,6 +247,7 @@ test('全局回滚使用历史正文升版，重试不重复升版，下架保�
 
 test('元数据及最终成品都须通过私域检查，失败时不写入', t => {
     const root = makeTempRepo();
+    const originalRelease = releaseBytes(root);
     t.after(() => rmSync(root, {recursive: true, force: true}));
     const dist = join(root, 'dist');
     const before = readFileSync(join(dist, 'index.json'));
@@ -247,7 +256,7 @@ test('元数据及最终成品都须通过私域检查，失败时不写入', t 
             {extraForbidden: ['private.example.invalid']}), /禁用私有标识/);
     }
     assert.deepEqual(readFileSync(join(dist, 'index.json')), before);
-    assert.equal(existsSync(join(root, 'public-release.json')), false);
+    assert.deepEqual(releaseBytes(root), originalRelease);
     assert.equal(existsSync(join(dist, 'rules/r-test-archive-demo.json')), false);
 });
 
@@ -276,6 +285,7 @@ test('递归检查内嵌 pages：拦截转义固定凭据，放行动态拼接�
 
 test('结构化凭据禁止公开，预检不会改写目录、归档、发布清单或客户端', t => {
     const root = makeTempRepo();
+    const originalRelease = releaseBytes(root);
     t.after(() => rmSync(root, {recursive: true, force: true}));
     const dist = join(root, 'dist');
     const before = readFileSync(join(dist, 'index.json'));
@@ -297,6 +307,92 @@ test('结构化凭据禁止公开，预检不会改写目录、归档、发布�
     assert.doesNotThrow(() => assertPublicHygiene(JSON.stringify({api_key: '', token: null, key: '普通键', tokenCount: 3}), 'ok.json'));
     assert.deepEqual(readFileSync(join(dist, 'index.json')), before);
     assert.deepEqual(readFileSync(client), original);
-    assert.equal(existsSync(join(root, 'public-release.json')), false);
+    assert.deepEqual(releaseBytes(root), originalRelease);
     assert.equal(existsSync(join(dist, 'rules/r-test-sensitive.json')), false);
+});
+
+test('精确哈希白名单写入 public-release.json，仅放行匹配快照并在下架后自动清理', t => {
+    const root = makeTempRepo();
+    t.after(() => rmSync(root, {recursive: true, force: true}));
+    const dist = join(root, 'dist');
+    const previous = JSON.parse(releaseBytes(root) || '{}').exemptions || [];
+    const dummySecret = 'DUMMY_OFFICIAL_CLIENT_CONSTANT_12345';
+    const literal = `"client_secret": "${dummySecret}"`;
+    const matchSha = createHash('sha256').update(literal).digest('hex');
+    const rule = makeRule('官方常量', '作者', 1, {pages: JSON.stringify([{rule: `const p = {${literal}};`}])});
+    const item = {rule_id: 'official', action: 'publish', title: '官方常量', author: '作者',
+        version: 1, note: '说明', category: '工具', size: rule.size, sha256: rule.sha256};
+    const ex = {rule_id: 'official', version: 1, rule_sha256: rule.sha256, path: 'pages[0].rule', match_sha256: matchSha};
+
+    // 无白名单拦截
+    assert.throws(() => applyPublicJob(dist, {job_id: randomUUID(), items: [item]}, new Map([['official', rule.buf]])), /固定凭据/);
+    // 有白名单放行并写入 public-release.json（仅哈希）
+    const job = {job_id: randomUUID(), items: [item]};
+    const res = applyPublicJob(dist, job, new Map([['official', rule.buf]]), {exemptions: [ex]});
+    const saved = releaseBytes(root);
+    assert.throws(() => applyPublicJob(dist, job, new Map(), {exemptions: []}), /固定凭据/);
+    assert.deepEqual(releaseBytes(root), saved);
+    assert.equal(applyPublicJob(dist, job, new Map(), {exemptions: [ex]}).changed, false);
+    assert.equal(res.changed, true);
+    const manifest = JSON.parse(readFileSync(join(root, 'public-release.json'), 'utf8'));
+    assert.deepEqual(manifest.exemptions.filter(e => e.rule_id === 'official'), [ex]);
+    assert.ok(!JSON.stringify(manifest).includes(dummySecret));
+    // 当前文件与归档命名均通过校验；改路径或夹带其他凭据立即失败
+    assert.doesNotThrow(() => assertPublicHygiene(rule.buf, 'rules/r-official.json', [], manifest.exemptions));
+    assert.doesNotThrow(() => assertPublicHygiene(rule.buf, 'rules/r-official-v1.json', [], manifest.exemptions));
+    assert.throws(() => assertPublicHygiene(rule.buf, 'rules/r-other.json', [], manifest.exemptions), /固定凭据/);
+    const withExtra = makeRule('官方常量', '作者', 1, {
+        pages: JSON.stringify([{rule: `const p = {${literal}};`}]),
+        api_key: 'EXTRA_DUMMY_VALUE'
+    });
+    assert.throws(() => assertPublicHygiene(withExtra.buf, 'rules/r-official.json', [], manifest.exemptions), /固定凭据/);
+
+    // 下架规则后自动清理对应白名单
+    applyPublicJob(dist, {
+        job_id: randomUUID(),
+        items: [{rule_id: 'official', action: 'remove', title: '官方常量', author: '作者', version: 1, sha256: rule.sha256}]
+    }, new Map());
+    const afterRemove = JSON.parse(readFileSync(join(root, 'public-release.json'), 'utf8'));
+    assert.deepEqual(afterRemove.exemptions || [], previous);
+});
+
+test('精确指纹也不能豁免其他凭据或硬性拦截项', () => {
+    for (const key of ['Cookie', 'password', 'access_token', 'authorization', 'api_key', 'clientSecret', 'client-secret']) {
+        const literal = key + ': "DUMMY_VALUE_SAMPLE"';
+        const rule = makeRule('示例', '作者', 1, {find_rule: 'js:const x = {' + literal + '};'});
+        const forged = {rule_id: 'demo', version: 1, rule_sha256: rule.sha256, path: 'find_rule', match_sha256: sha(literal)};
+        assert.throws(() => assertPublicHygiene(rule.buf, 'rules/r-demo.json', [], [forged]), /固定凭据/);
+    }
+    const literal = 'client_secret: "Bearer ' + 'x'.repeat(24) + '"';
+    const rule = makeRule('示例', '作者', 1, {find_rule: 'js:const x = {' + literal + '};'});
+    assert.throws(() => assertPublicHygiene(rule.buf, 'rules/r-demo.json', [], [{
+        rule_id: 'demo', version: 1, rule_sha256: rule.sha256, path: 'find_rule', match_sha256: sha(literal)
+    }]), /Bearer/);
+});
+
+test('回滚需要新正文的独立授权，历史授权仅保留给归档', t => {
+    const root = makeTempRepo();
+    t.after(() => rmSync(root, {recursive: true, force: true}));
+    const dist = join(root, 'dist');
+    const literal = 'client_secret: "DUMMY_VALUE_SAMPLE"';
+    const demo = {rule_id: 'test-restore', title: '回滚常量', author: '示例', category: '工具', note: '说明'};
+    const rule = v => makeRule(demo.title, demo.author, v, v === 2 ? {} : {find_rule: 'js:const x = {' + literal + '};'});
+    const grant = v => ({rule_id: demo.rule_id, version: v, rule_sha256: rule(v).sha256,
+        path: 'find_rule', match_sha256: sha(literal)});
+    for (const version of [1, 2]) {
+        const {buf, size, sha256} = rule(version);
+        const item = {...demo, action: 'publish', version, size, sha256};
+        applyPublicJob(dist, {job_id: randomUUID(), items: [item]}, new Map([[demo.rule_id, buf]]),
+            {exemptions: version === 1 ? [grant(1)] : []});
+    }
+    const item = {...demo, action: 'rollback', version: 2, sha256: rule(2).sha256,
+        history_version: 1, history_sha256: rule(1).sha256, rollback_sha256: rule(3).sha256};
+    const job = {job_id: randomUUID(), items: [item]};
+    const run = exemptions => applyPublicJob(dist, job, new Map(), {exemptions});
+    assert.throws(() => run([grant(1)]), /固定凭据/);
+    assert.throws(() => run([{...grant(3), rule_sha256: rule(1).sha256}]), /固定凭据/);
+    assert.equal(run([grant(3)]).changed, true);
+    assert.deepEqual(JSON.parse(releaseBytes(root)).exemptions.filter(e => e.rule_id === demo.rule_id), [grant(1), grant(3)]);
+    assert.throws(() => run([]), /固定凭据/);
+    assert.equal(run([grant(3)]).changed, false);
 });

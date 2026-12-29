@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {readFileSync, readdirSync, existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import worker from './worker.mjs';
-import {assertPublicHygiene} from './scripts/apply_public_job.mjs';
+import {assertPublicHygiene, normalizeExemptions} from './scripts/apply_public_job.mjs';
 
 const base = 'https://test.invalid';
 let reads = 0;
@@ -22,8 +22,13 @@ function run(path, method = 'GET') {
         Authorization: 'Bearer ignore-me', Cookie: 'test=value'
     }}), {ASSETS});
 }
-function verifyPublicFile(bytes, path) {
-    assertPublicHygiene(bytes, path);
+function loadPublicExemptions() {
+    if (!existsSync('public-release.json')) return [];
+    const manifest = JSON.parse(readFileSync('public-release.json', 'utf8'));
+    return normalizeExemptions(manifest.exemptions || []);
+}
+function verifyPublicFile(bytes, path, exemptions = []) {
+    assertPublicHygiene(bytes, path, [], exemptions);
     return JSON.parse(bytes);
 }
 
@@ -78,11 +83,12 @@ test('公开目录和实际发布文件一一对应，不含凭据或本机路�
     assert.ok(embedded, '找不到内置目录');
     const {client, ...manifest} = index;
     assert.deepEqual(JSON.parse(embedded[1]), manifest, '公开版内置目录与发布目录不一致');
+    const exemptions = loadPublicExemptions();
     for (const r of index.rules) {
         const data = Buffer.from(await (await run('/' + r.path)).arrayBuffer());
         assert.equal(createHash('sha256').update(data).digest('hex'), r.sha256);
         assert.equal(data.length, r.size);
-        const rule = verifyPublicFile(data, r.path);
+        const rule = verifyPublicFile(data, r.path, exemptions);
         for (const k of ['author', 'title', 'version']) assert.equal(rule[k], r[k]);
         assert.equal(typeof rule.find_rule, 'string');
         assert.ok(rule.find_rule.trim());
@@ -94,7 +100,7 @@ test('公开目录和实际发布文件一一对应，不含凭据或本机路�
             const hData = Buffer.from(await (await run('/' + h.path)).arrayBuffer());
             assert.equal(createHash('sha256').update(hData).digest('hex'), h.sha256);
             assert.equal(hData.length, h.size);
-            const hRule = verifyPublicFile(hData, h.path);
+            const hRule = verifyPublicFile(hData, h.path, exemptions);
             assert.equal(hRule.title, r.title);
             assert.equal(hRule.author, r.author);
             assert.equal(hRule.version, h.version);
