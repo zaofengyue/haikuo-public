@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test worker.test.mjs",
+    "test": "node --test worker.test.mjs scripts/apply_public_job.test.mjs",
     "check": "npm test && wrangler deploy --dry-run",
     "deploy": "npm test && wrangler deploy"
   },

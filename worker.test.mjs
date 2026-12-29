@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import worker from './worker.mjs';
+import {assertPublicHygiene} from './scripts/apply_public_job.mjs';
 
 const base = 'https://test.invalid';
 let reads = 0;
@@ -22,12 +23,8 @@ function run(path, method = 'GET') {
     }}), {ASSETS});
 }
 function verifyPublicFile(bytes, path) {
-    const value = JSON.parse(bytes);
-    const text = JSON.stringify(value);
-    assert.ok(!/Bearer\s+[A-Za-z0-9._~+/=-]{16,}/i.test(text), path + ' 包含疑似 Bearer 凭据');
-    assert.ok(!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text), path + ' 包含疑似私钥');
-    assert.ok(!/(?:[a-z]:[\\/]+(?:users|123 download)[\\/])/i.test(text), path + ' 包含本机路径');
-    return value;
+    assertPublicHygiene(bytes, path);
+    return JSON.parse(bytes);
 }
 
 test('公开静态直出配置与兜底 Worker 路径限制', async () => {
@@ -55,6 +52,11 @@ test('公开目录和实际发布文件一一对应，不含凭据或本机路�
     const index = verifyPublicFile(await res.text(), 'index.json');
     assert.equal(index.schema, 2);
     assert.ok(Array.isArray(index.rules));
+    const names = new Map();
+    for (const r of index.rules) {
+        if (names.has(r.sourceId)) assert.equal(r.sourceName, names.get(r.sourceId), '同一来源的名称必须一致');
+        names.set(r.sourceId, r.sourceName);
+    }
     // Git 不保留空文件夹。全部下架后本地可能还有空的 rules/，远端检出时则没有。
     const entries = readdirSync('dist').sort();
     assert.deepEqual(entries.filter(f => f !== 'rules'), ['_headers', 'client', 'index.json']);

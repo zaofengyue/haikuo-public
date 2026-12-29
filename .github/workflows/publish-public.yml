@@ -1,0 +1,158 @@
+name: Publish Approved Rules to Public
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: 'Public release job UUID'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: haikuo-public-production
+  queue: max
+
+jobs:
+  publish-public:
+    if: github.ref == 'refs/heads/main' && github.repository == 'zaofengyue/haikuo-public'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out public repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Validate job ID
+        id: validate_job
+        shell: bash
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          if [[ ! "$JOB_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::Invalid job_id UUID format"
+            exit 1
+          fi
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Fetch job snapshot and apply changes
+        id: apply
+        shell: bash
+        env:
+          SUBMIT_API_URL: ${{ secrets.SUBMIT_API_URL }}
+          PUBLIC_SYNC_TOKEN: ${{ secrets.PUBLIC_SYNC_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          node scripts/apply_public_job.mjs apply
+          changed=$(node -e "console.log(JSON.parse(require('node:fs').readFileSync('.public_job_verify.json','utf8')).changed)")
+          ver=$(node -e "console.log(JSON.parse(require('node:fs').readFileSync('.public_job_verify.json','utf8')).indexVersion)")
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "index_version=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Verify public routes, tests, and dry-run build
+        run: npm run check
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+
+      - name: Commit and push dist and public-release manifest
+        if: steps.apply.outputs.changed == 'true'
+        shell: bash
+        env:
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          if [ -n "$(git status --porcelain -- dist public-release.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- dist public-release.json
+            git commit -m "发布公开版规则任务 ${JOB_ID:0:8} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Deploy public read-only Worker
+        # 即使 Git 已包含上次提交，部署也可能尚未成功。
+        run: node scripts/deploy.mjs
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+
+      - name: Verify live public endpoint and rule digests
+        id: verify_live
+        shell: bash
+        run: |
+          node --input-type=module <<'EOF'
+          import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+
+          const verify = JSON.parse(readFileSync('.public_job_verify.json', 'utf8'));
+          const base = 'https://hkpub.zaofengyue.com';
+          const sha = buf => createHash('sha256').update(buf).digest('hex');
+
+          async function checkOnce() {
+            const idxRes = await fetch(base + '/index.json', {cache: 'no-store'});
+            if (idxRes.status !== 200) throw new Error('index.json HTTP ' + idxRes.status);
+            const indexBytes = Buffer.from(await idxRes.arrayBuffer());
+            if (sha(indexBytes) !== verify.indexSha256) throw new Error('index.json digest mismatch');
+            const idx = JSON.parse(indexBytes);
+            if (idx.version !== verify.indexVersion) {
+              throw new Error(`index.json version mismatch (live v${idx.version}, expected v${verify.indexVersion})`);
+            }
+            for (const c of verify.checks || []) {
+              const r = await fetch(base + '/' + c.path, {cache: 'no-store'});
+              if (r.status !== 200) throw new Error(`${c.path} HTTP ${r.status}`);
+              const buf = Buffer.from(await r.arrayBuffer());
+              if (buf.length !== c.size || sha(buf) !== c.sha256) {
+                throw new Error(`${c.path} digest mismatch`);
+              }
+            }
+            for (const p of verify.removed || []) {
+              const r = await fetch(base + '/' + p, {cache: 'no-store'});
+              if (r.status !== 404) throw new Error(`removed ${p} still returned HTTP ${r.status}`);
+            }
+          }
+
+          let lastErr = null;
+          for (let i = 1; i <= 12; i++) {
+            try {
+              await checkOnce();
+              console.log('Verified live public index v' + verify.indexVersion);
+              process.exit(0);
+            } catch (e) {
+              lastErr = e;
+              console.log(`Attempt ${i}/12 failed: ${e.message}`);
+              if (i < 12) await new Promise(r => setTimeout(r, 10000));
+            }
+          }
+          console.error('::error::Live verification failed: ' + (lastErr?.message || 'unknown'));
+          process.exit(1);
+          EOF
+
+      - name: Acknowledge published job
+        env:
+          SUBMIT_API_URL: ${{ secrets.SUBMIT_API_URL }}
+          PUBLIC_SYNC_TOKEN: ${{ secrets.PUBLIC_SYNC_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+          INDEX_VER: ${{ steps.apply.outputs.index_version }}
+        run: node scripts/apply_public_job.mjs ack "$JOB_ID" published "live verified v${INDEX_VER}"
+
+      - name: Acknowledge failed job
+        if: (failure() || cancelled()) && steps.validate_job.outcome == 'success' && hashFiles('.public_job_claim.json') != ''
+        continue-on-error: true
+        env:
+          SUBMIT_API_URL: ${{ secrets.SUBMIT_API_URL }}
+          PUBLIC_SYNC_TOKEN: ${{ secrets.PUBLIC_SYNC_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: node scripts/apply_public_job.mjs ack "$JOB_ID" failed "GitHub Actions 发布失败，请查看工作流日志"
