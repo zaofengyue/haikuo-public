@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-29T14:39:51Z",
-  "indexVersion": 24,
-  "lastJobId": "e5a66980-d3f1-4015-b570-e848af700f9f",
-  "requestHash": "4d4390385f29a4f2c11a198d41c1b35ae9320c71c6b8fb92f24c25212bb41a8f",
+  "updatedAt": "2026-12-29T14:45:50Z",
+  "indexVersion": 25,
+  "lastJobId": "4645bcee-fbc4-4350-8166-1ca850512cdb",
+  "requestHash": "6b2b7112110ae502b8d2541d01ea8725762bbcab72729b2cf5d96aa05bc18edb",
   "retired": [
     {
       "rule_id": "hanjutv",
@@ -15,18 +15,20 @@
       "removed": [
         "rules/r-hanjutv.json"
       ]
-    }
-  ],
-  "exemptions": [
+    },
     {
       "rule_id": "xunlei",
       "version": 1,
-      "rule_sha256": "69080e2bc7625675c7cada3ece9acadbd0d82cf9b6d8dfaeb5b857927ea8eb8d",
-      "path": "pages[0].rule",
-      "match_sha256": "6ec7cff9c09cfca39ae09d4512f199e83a6958cfce41929e5909b6a6052bde68"
+      "sha256": "69080e2bc7625675c7cada3ece9acadbd0d82cf9b6d8dfaeb5b857927ea8eb8d",
+      "title": "迅雷",
+      "author": "zhao",
+      "jobId": "4645bcee-fbc4-4350-8166-1ca850512cdb",
+      "removed": [
+        "rules/r-xunlei.json"
+      ]
     }
   ],
-  "sourceCommit": "personal-index:v34->public-index:v22",
+  "sourceCommit": "personal-index:v34->public-index:v24",
   "rules": [
     {
       "id": "r/baozimh",
@@ -140,23 +142,6 @@
       "size": 74797,
       "sha256": "966f88cfb87a75336194595ac5444acb3e5e2bd1d06649279ee63c4125630334",
       "rule_id": "seedhub"
-    },
-    {
-      "rule_id": "xunlei",
-      "id": "r/xunlei",
-      "sourceId": "r",
-      "sourceName": "官方仓库",
-      "title": "迅雷",
-      "author": "zhao",
-      "category": "网盘",
-      "note": "迅雷",
-      "version": 1,
-      "path": "rules/r-xunlei.json",
-      "size": 49332,
-      "sha256": "69080e2bc7625675c7cada3ece9acadbd0d82cf9b6d8dfaeb5b857927ea8eb8d",
-      "sourceCommit": "personal-index:v34->public-index:v22",
-      "jobId": "e5a66980-d3f1-4015-b570-e848af700f9f",
-      "publishedAt": "2026-12-29T10:57:17Z"
     },
     {
       "id": "r/zaimanhua",
