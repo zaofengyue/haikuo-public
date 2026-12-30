@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-29T14:45:50Z",
-  "indexVersion": 25,
-  "lastJobId": "4645bcee-fbc4-4350-8166-1ca850512cdb",
-  "requestHash": "6b2b7112110ae502b8d2541d01ea8725762bbcab72729b2cf5d96aa05bc18edb",
+  "updatedAt": "2026-12-30T03:38:47Z",
+  "indexVersion": 26,
+  "lastJobId": "e0ee9f0d-e77f-4fec-8f5d-3d8d1d35da43",
+  "requestHash": "ed0dfc897e010ca97fbb5f7e38d4fb8de1df3c5434a4f28d4ced5e768006518c",
   "retired": [
     {
       "rule_id": "hanjutv",
@@ -28,7 +28,7 @@
       ]
     }
   ],
-  "sourceCommit": "personal-index:v34->public-index:v24",
+  "sourceCommit": "personal-index:v35->public-index:v25",
   "rules": [
     {
       "id": "r/baozimh",
@@ -114,6 +114,23 @@
       "size": 41021,
       "sha256": "7538c71e754af819929ac8adbeee473fd7f37578b8d385279f99a430178a8d50",
       "rule_id": "mikanani"
+    },
+    {
+      "rule_id": "owlook",
+      "id": "r/owlook",
+      "sourceId": "r",
+      "sourceName": "官方仓库",
+      "title": "Owlook小说",
+      "author": "R",
+      "category": "小说",
+      "note": "简洁实用的小说搜索引擎，聚合多个小说书源，支持热门排行、小说搜索、书源切换、章节浏览及在线阅读。",
+      "version": 1,
+      "path": "rules/r-owlook.json",
+      "size": 19205,
+      "sha256": "d7273f92b4769f9588b8bee856c7174bd1bb0229f95fdaeab02f41234318a776",
+      "sourceCommit": "personal-index:v35->public-index:v25",
+      "jobId": "e0ee9f0d-e77f-4fec-8f5d-3d8d1d35da43",
+      "publishedAt": "2026-12-30T03:38:47Z"
     },
     {
       "id": "r/pansou",
