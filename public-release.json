@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-30T03:38:47Z",
-  "indexVersion": 26,
-  "lastJobId": "e0ee9f0d-e77f-4fec-8f5d-3d8d1d35da43",
-  "requestHash": "ed0dfc897e010ca97fbb5f7e38d4fb8de1df3c5434a4f28d4ced5e768006518c",
+  "updatedAt": "2026-12-30T13:55:24Z",
+  "indexVersion": 27,
+  "lastJobId": "9138408f-cedb-464b-9404-0d9a9e18d5de",
+  "requestHash": "2f1d08fc3f680090bb353d4e9555b956c3c72f218db2106652867539ce40006d",
   "retired": [
     {
       "rule_id": "hanjutv",
@@ -28,7 +28,7 @@
       ]
     }
   ],
-  "sourceCommit": "personal-index:v35->public-index:v25",
+  "sourceCommit": "personal-index:v37->public-index:v26",
   "rules": [
     {
       "id": "r/baozimh",
@@ -145,6 +145,23 @@
       "size": 22133,
       "sha256": "68606f52c9d90f05711b62e292fe7a472b075ee58ff4df38f3cc96c14a3e51e4",
       "rule_id": "pansou"
+    },
+    {
+      "rule_id": "pianku",
+      "id": "r/pianku",
+      "sourceId": "r",
+      "sourceName": "官方仓库",
+      "title": "片库",
+      "author": "R",
+      "category": "影视",
+      "note": "集影视搜索、在线播放与网盘资源于一体的综合影视平台，涵盖电影、电视剧、动漫、综艺、短剧及纪录片等，支持热门排行、分类筛选、多线路播放及分段选集，轻松发现精彩影视内容。",
+      "version": 10,
+      "path": "rules/r-pianku.json",
+      "size": 35200,
+      "sha256": "454df6b26e5746ff570c5755b3b25361cb87777139a42010bb48ca4d2d957be2",
+      "sourceCommit": "personal-index:v37->public-index:v26",
+      "jobId": "9138408f-cedb-464b-9404-0d9a9e18d5de",
+      "publishedAt": "2026-12-30T13:55:24Z"
     },
     {
       "id": "r/seedhub",
