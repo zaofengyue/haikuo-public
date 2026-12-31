@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-31T14:08:21Z",
-  "indexVersion": 30,
+  "updatedAt": "2026-12-31T14:34:24Z",
+  "indexVersion": 31,
   "lastJobId": "9138408f-cedb-464b-9404-0d9a9e18d5de",
   "requestHash": "2f1d08fc3f680090bb353d4e9555b956c3c72f218db2106652867539ce40006d",
   "retired": [
@@ -52,11 +52,20 @@
       "author": "R & 致谢 Moonquakes&Rx",
       "category": "漫画",
       "note": "搜索拷贝漫画，支持繁简转换和分卷阅读。",
-      "version": 6,
+      "version": 7,
       "path": "rules/r-copy.json",
-      "size": 88971,
-      "sha256": "96bf821278ff0620cd026a0e26580dba1b89593dd39ba926bd711c5fdf80d309",
-      "rule_id": "copy"
+      "size": 90137,
+      "sha256": "79be2da46679b4586afecea529714c38030ae3f92984634e10453ec4a2290fa4",
+      "rule_id": "copy",
+      "changelog": "修复章节只加载前 5 页及页序错乱的问题",
+      "history": [
+        {
+          "version": 6,
+          "path": "rules/r-copy-v6.json",
+          "size": 88971,
+          "sha256": "96bf821278ff0620cd026a0e26580dba1b89593dd39ba926bd711c5fdf80d309"
+        }
+      ]
     },
     {
       "id": "r/gezi",
