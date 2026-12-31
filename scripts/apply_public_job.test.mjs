@@ -195,6 +195,16 @@ test('拒绝 SHA 不符、敏感凭据、私有标识与同名异 ID 规则', ()
             job_id: randomUUID(),
             items: [{rule_id: 'other-id', action: 'publish', title: '临时归档测试', author: '作者', category: '动漫', note: 'n', version: 1, size: dupTitle.size, sha256: dupTitle.sha256}]
         }, new Map([['other-id', dupTitle.buf]])), /同名规则/);
+        publishSample(distDir,1,{rule_id:'independent',allow_same_title:true});
+        publishSample(distDir,2,{rule_id:'independent',allow_same_title:true});
+        publishSample(distDir,3);
+        const same=JSON.parse(readFileSync(join(distDir,'index.json'))).rules.filter(r=>r.title==='临时归档测试');
+        assert.deepEqual(same.map(r=>[r.id,r.version,r.history[0].path]),[
+            ['r/test-archive-demo',3,'rules/r-test-archive-demo-v1.json'],
+            ['r/independent',2,'rules/r-independent-v1.json']
+        ]);
+        assert.ok(same.every(r=>!('allow_same_title' in r)));
+        assertBuiltInMatchesIndex(distDir);
     } finally {
         rmSync(root, {recursive: true, force: true});
     }

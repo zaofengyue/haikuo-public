@@ -363,7 +363,8 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
         buf ??= fileBuffers instanceof Map ? fileBuffers.get(item.rule_id) : fileBuffers?.[item.rule_id];
         validatePublishItem(item, buf, extraForbidden, candidateExemptions);
 
-        if (index.rules.some(r => r.sourceId === 'r' && r.title === item.title && r.id !== rid)) {
+        // 只信任服务端锁定任务的授权，不从用户上传的规则正文读取。
+        if (!prev && item.allow_same_title !== true && index.rules.some(r => r.sourceId === 'r' && r.title === item.title && r.id !== rid)) {
             throw new Error(`公开版已存在其他 ID 的同名规则：${item.title}`);
         }
         if (prev) {
