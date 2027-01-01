@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
-import {cpSync, existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runInNewContext} from 'node:vm';
@@ -219,6 +221,45 @@ function publishSample(dist, version, extra = {}, options = {}) {
     return applyPublicJob(dist, {job_id: randomUUID(), items: [item]}, {[item.rule_id]: buf}, options);
 }
 
+test('下架脚本回传删除前的真实 Git 提交，推送后重跑仍引用同一版本',t=>{
+    const root=makeTempRepo(),dist=join(root,'dist');
+    t.after(()=>rmSync(root,{recursive:true,force:true}));
+    publishSample(dist,1);
+    const item=JSON.parse(readFileSync(join(dist,'index.json'))).rules.find(r=>r.id==='r/test-archive-demo');
+    const job={job_id:randomUUID(),items:[{action:'remove',rule_id:'test-archive-demo',version:1,sha256:item.sha256}]};
+    const env={...process.env,JOB_ID:job.job_id,SUBMIT_API_URL:'https://mock.invalid',PUBLIC_SYNC_TOKEN:'test-only'};
+    for(const name of ['GIT_DIR','GIT_INDEX_FILE','GIT_WORK_TREE','GIT_COMMON_DIR']) delete env[name];
+    const options={cwd:root,env,encoding:'utf8'};
+    const git=(...args)=>execFileSync('git',args,options).trim();
+    git('init','-q','--object-format=sha1');
+    function commit(){
+        git('add','-f','--','dist','public-release.json');
+        git('-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false',
+            '-c','core.hooksPath=.no-hooks','commit','-qm','fixture');
+        return git('rev-parse','HEAD');
+    }
+    const before=commit();
+    const script=fileURLToPath(new URL('./apply_public_job.mjs',import.meta.url));
+    writeFileSync(join(root,'mock.mjs'),`
+        import {writeFileSync} from 'node:fs';
+        globalThis.fetch=async(url,opts)=>{
+            if(url.startsWith('https://mock.invalid/internal/public/job?'))return Response.json({
+                ok:true,job:${JSON.stringify(job)},claim_id:'${randomUUID()}',forbiddenHosts:['private.invalid']});
+            if(url!=='https://mock.invalid/internal/public/ack')throw Error('unexpected URL');
+            writeFileSync('ack.json',opts.body);
+            return Response.json({ok:true});
+        };
+    `);
+    const run=(...args)=>execFileSync(process.execPath,['--import','./mock.mjs',script,...args],options);
+    run('apply');
+    assert.notEqual(commit(),before);
+    run('apply');
+    run('ack',job.job_id,'published');
+    assert.equal(JSON.parse(readFileSync(join(root,'ack.json'))).archive_commit,before);
+    run('ack',job.job_id,'failed');
+    assert.equal(JSON.parse(readFileSync(join(root,'ack.json'))).archive_commit,undefined);
+});
+
 test('全局回滚使用历史正文升版，重试不重复升版，下架保留最高版本', t => {
     const root = makeTempRepo();
     t.after(() => rmSync(root, {recursive: true, force: true}));
@@ -247,8 +288,14 @@ test('全局回滚使用历史正文升版，重试不重复升版，下架保�
         assert.throws(() => applyPublicJob(dist, remove, {}), /SHA-256/);
     }
     remove.items[0].sha256 = now.sha256;
-    const removed = applyPublicJob(dist, remove, {});
-    assert.deepEqual(applyPublicJob(dist, remove, {}).verify.removed, removed.verify.removed);
+    assert.throws(()=>applyPublicJob(dist,remove,{}, {archiveCommit:'main'}),/Git 提交无效/);
+    const archiveCommit='1'.repeat(40);
+    const removed = applyPublicJob(dist, remove, {},{archiveCommit});
+    assert.equal(removed.verify.archiveCommit,archiveCommit);
+    const retry=applyPublicJob(dist, remove, {},{archiveCommit:'2'.repeat(40)});
+    assert.deepEqual(retry.verify.removed, removed.verify.removed);
+    assert.equal(retry.verify.archiveCommit,archiveCommit);
+    assert.equal(retry.changed,false);
     assert.throws(() => publishSample(dist, 8), /高于 v11/);
     assert.throws(() => publishSample(dist, 11), /高于 v11/);
     publishSample(dist, 12);

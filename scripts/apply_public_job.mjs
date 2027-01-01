@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -7,6 +8,7 @@ const MAX_HISTORY = 3;
 const SLUG_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const SHA_RE = /^[a-f0-9]{64}$/;
+const COMMIT_RE = /^[a-f0-9]{40}$/;
 const SAFE_PATH_RE = /^[a-zA-Z0-9_.\[\]]{1,120}$/;
 const RESERVED_TITLES = new Set(['海阔仓库', '海阔仓库公开版']);
 const PUBLIC_SUBMIT_URL = 'https://submit.zaofengyue.com/submit';
@@ -236,7 +238,8 @@ function checkArtifacts(dist, index, indexBuf, clientBuf, releaseBuf, writes, ex
     }
 }
 
-export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraForbidden = [], exemptions = []} = {}) {
+export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraForbidden = [], exemptions = [], archiveCommit} = {}) {
+    if (archiveCommit !== undefined && !COMMIT_RE.test(archiveCommit)) throw new Error('下架前的 Git 提交无效');
     if (!job || !UUID_RE.test(job.job_id || '') || !Array.isArray(job.items) || !job.items.length) {
         throw new Error('发布任务格式无效');
     }
@@ -327,6 +330,7 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
         if (item.action === 'remove') {
             retired.set(item.rule_id, {rule_id: item.rule_id, version: prev.version, sha256: prev.sha256,
                 title: prev.title, author: prev.author, jobId: job.job_id,
+                ...(archiveCommit ? {archiveCommit} : {}),
                 removed: [prev.path, ...(prev.history || []).map(h => h.path)]});
             removals.add(prev.path);
             verifyRemoved.push(prev.path);
@@ -454,9 +458,14 @@ export function applyPublicJob(distDir, job, fileBuffers, {manifestPath, extraFo
     const activeExemptions = candidateExemptions.filter(e => liveVersions.has(`${e.rule_id}|${e.version}|${e.rule_sha256}`));
     if (JSON.stringify(activeExemptions) !== JSON.stringify(prevExemptions)) changed = true;
 
+    // 重试时 HEAD 可能已经是删除后的提交，只认首次移除时保存的版本。
+    const refs=new Set(job.items.filter(i=>i.action==='remove').map(i=>retired.get(i.rule_id)?.archiveCommit));
+    const [saved]=refs;
+    if (refs.size>1 || (saved!==undefined && !COMMIT_RE.test(saved))) throw new Error('下架历史提交不一致');
     function result(indexBuf) {
         return {changed, indexVersion: index.version, verify: {
             jobId: job.job_id, indexVersion: index.version, indexSha256: sha256(indexBuf), changed,
+            ...(saved ? {archiveCommit:saved} : {}),
             checks: [index.client, ...verifyChecks], removed: verifyRemoved
         }};
     }
@@ -561,7 +570,14 @@ async function main() {
         if (claim.job_id !== jobId || !UUID_RE.test(claim.claim_id)) throw new Error('任务领取凭据无效');
         const status = process.argv[4] || 'published';
         const note = process.argv.slice(5).join(' ').trim();
-        await apiJson('/internal/public/ack', {job_id: jobId, status, note: note || undefined}, claim.claim_id);
+        const body={job_id:jobId,status,note:note || undefined};
+        if (status==='published') {
+            const verified=readJSON('.public_job_verify.json');
+            if (verified.jobId!==jobId || (verified.archiveCommit!==undefined && !COMMIT_RE.test(verified.archiveCommit)))
+                throw new Error('发布回执与核对记录不符');
+            if (verified.archiveCommit) body.archive_commit=verified.archiveCommit;
+        }
+        await apiJson('/internal/public/ack', body, claim.claim_id);
         console.log('ack', jobId, status);
         return;
     }
@@ -585,7 +601,10 @@ async function main() {
                 fileBuffers.set(item.rule_id, buf);
             }
         }
-        const result = applyPublicJob(resolve('dist'), job, fileBuffers, {extraForbidden: forbiddenHosts, exemptions});
+        // 工作流检出的是运行时的 main，可能已经领先于触发时的 GITHUB_SHA。
+        const archiveCommit=job.items.some(item=>item.action==='remove')
+            ? execFileSync('git',['rev-parse','--verify','HEAD^{commit}'],{encoding:'utf8'}).trim() : undefined;
+        const result = applyPublicJob(resolve('dist'), job, fileBuffers, {extraForbidden: forbiddenHosts, exemptions,archiveCommit});
         writeFileSync('.public_job_verify.json', JSON.stringify(result.verify));
         console.log('已应用公开任务', jobId, 'changed=' + result.changed, 'indexVersion=' + result.indexVersion);
         return;
