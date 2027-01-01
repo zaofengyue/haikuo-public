@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "updatedAt": "2026-12-31T14:50:02Z",
-  "indexVersion": 32,
-  "lastJobId": "9138408f-cedb-464b-9404-0d9a9e18d5de",
-  "requestHash": "2f1d08fc3f680090bb353d4e9555b956c3c72f218db2106652867539ce40006d",
+  "updatedAt": "2027-01-01T00:36:06Z",
+  "indexVersion": 33,
+  "lastJobId": "de88c790-1558-4ca8-8ba6-bfbc30e2fc93",
+  "requestHash": "8a2d8e46c973c05fd3008829d3cc8db4f8b34332de1975bac9f02b3600a135ba",
   "retired": [
     {
       "rule_id": "hanjutv",
@@ -28,8 +28,25 @@
       ]
     }
   ],
-  "sourceCommit": "personal-index:v37->public-index:v26",
+  "sourceCommit": "community->public-index:v32",
   "rules": [
+    {
+      "rule_id": "agedm",
+      "id": "r/agedm",
+      "sourceId": "r",
+      "sourceName": "官方仓库",
+      "title": "AGE动漫",
+      "author": "R",
+      "category": "动漫",
+      "note": "专注于动漫追番的在线平台，涵盖日漫、国漫、欧美动漫及剧场版，支持新番推荐、更新周表、分类筛选及多线路播放。",
+      "version": 2,
+      "path": "rules/r-agedm.json",
+      "size": 31550,
+      "sha256": "71bfbe4106a4fae0329d72da131f5fb6087e3ac769a6d5d0f9ba9d3d438954c5",
+      "sourceCommit": "community->public-index:v32",
+      "jobId": "de88c790-1558-4ca8-8ba6-bfbc30e2fc93",
+      "publishedAt": "2027-01-01T00:36:06Z"
+    },
     {
       "id": "r/baozimh",
       "sourceId": "r",
